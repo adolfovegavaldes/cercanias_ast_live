@@ -17,9 +17,15 @@
     sortCol: "peak_tph",
     sortDir: "desc",
     multiNetwork: false,
+    liveRows: [],
+    liveLineFilter: "all",
+    liveWeatherVar: "precip_mm", // 'precip_mm' | 'temp_c'
+    liveCorrView: "regimes", // 'regimes' | 'scatter'
   };
 
   let freqChart = null;
+  let timelineChart = null;
+  let corrChart = null;
   let map = null;
   let bgLinesLayer = null;
   let bgStationsLayer = null;
@@ -65,6 +71,23 @@
     methodSource: document.getElementById("method-source"),
     methodBbox: document.getElementById("method-bbox"),
     methodFeve: document.getElementById("method-feve"),
+    liveSection: document.getElementById("live-section"),
+    liveLineFilter: document.getElementById("live-line-filter"),
+    liveStatusPill: document.getElementById("live-status-pill"),
+    weatherStrip: document.getElementById("weather-strip"),
+    liveKpiMean: document.getElementById("live-kpi-mean"),
+    liveKpiMeanSub: document.getElementById("live-kpi-mean-sub"),
+    liveKpiMedian: document.getElementById("live-kpi-median"),
+    liveKpiMedianSub: document.getElementById("live-kpi-median-sub"),
+    liveKpiDelayedPct: document.getElementById("live-kpi-delayed-pct"),
+    liveKpiDelayedSub: document.getElementById("live-kpi-delayed-sub"),
+    liveKpiCorr: document.getElementById("live-kpi-corr"),
+    liveKpiCorrSub: document.getElementById("live-kpi-corr-sub"),
+    timelineSubtitle: document.getElementById("timeline-subtitle"),
+    timelineCanvas: document.getElementById("delay-weather-timeline"),
+    corrSubtitle: document.getElementById("corr-subtitle"),
+    corrCanvas: document.getElementById("delay-weather-corr"),
+    liveCorrFootnote: document.getElementById("live-corr-footnote"),
   };
 
   /* ------------------------------------------------------------------------
@@ -803,6 +826,574 @@
     dom.clearSelectionChart.addEventListener("click", resetMapView);
     dom.resetMapBtn.addEventListener("click", resetMapView);
     dom.overlayClose.addEventListener("click", resetMapView);
+
+    // Live telemetry controls
+    if (dom.liveLineFilter) {
+      dom.liveLineFilter.addEventListener("change", () => {
+        state.liveLineFilter = dom.liveLineFilter.value;
+        renderLiveSection();
+      });
+    }
+
+    document.querySelectorAll("button[data-weather-var]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextVar = btn.dataset.weatherVar;
+        if (nextVar === state.liveWeatherVar) return;
+        state.liveWeatherVar = nextVar;
+        document.querySelectorAll("button[data-weather-var]").forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle("active", active);
+          b.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+        renderLiveSection();
+      });
+    });
+
+    document.querySelectorAll("button[data-corr-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextView = btn.dataset.corrView;
+        if (nextView === state.liveCorrView) return;
+        state.liveCorrView = nextView;
+        document.querySelectorAll("button[data-corr-view]").forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle("active", active);
+          b.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+        renderLiveSection();
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     Live Observed Delays & Weather Telemetry (./data/delays.csv)
+     ------------------------------------------------------------------------ */
+
+  function extractLineCodeFromLive(row) {
+    const src = row.route_id || row.trip_id || "";
+    const m = src.match(/(C\d+[a-z]?)$/);
+    return m ? m[1] : "Other";
+  }
+
+  function parseCsvNumber(raw) {
+    if (raw === undefined || raw === null) return null;
+    const trimmed = String(raw).trim();
+    if (!trimmed || trimmed.toLowerCase() === "nan" || trimmed.toLowerCase() === "none") {
+      return null;
+    }
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function parseDelaysCsv(csvText) {
+    const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length < 2) return [];
+    const headers = lines[0].split(",").map((h) => h.trim());
+    const idx = {};
+    headers.forEach((h, i) => {
+      idx[h] = i;
+    });
+
+    const parsed = [];
+    for (let i = 1; i < lines.length; i += 1) {
+      const cols = lines[i].split(",");
+      if (cols.length < headers.length) continue;
+      const arrSec = parseCsvNumber(cols[idx.arrival_delay_sec]);
+      const depSec = parseCsvNumber(cols[idx.departure_delay_sec]);
+      const delaySec = arrSec !== null ? arrSec : depSec;
+      const row = {
+        captured_at_utc: (cols[idx.captured_at_utc] || "").trim(),
+        trip_id: (cols[idx.trip_id] || "").trim(),
+        route_id: (cols[idx.route_id] || "").trim(),
+        stop_id: (cols[idx.stop_id] || "").trim(),
+        delay_sec: delaySec,
+        delay_min: delaySec !== null ? delaySec / 60 : null,
+        weather_city: (cols[idx.weather_city] || "").trim(),
+        precip_mm: parseCsvNumber(cols[idx.precip_mm]),
+        temp_c: parseCsvNumber(cols[idx.temp_c]),
+      };
+      row.line = extractLineCodeFromLive(row);
+      parsed.push(row);
+    }
+    return parsed;
+  }
+
+  function calcPearsonR(xs, ys) {
+    if (xs.length < 3 || xs.length !== ys.length) return null;
+    const n = xs.length;
+    const meanX = xs.reduce((a, b) => a + b, 0) / n;
+    const meanY = ys.reduce((a, b) => a + b, 0) / n;
+    let num = 0;
+    let denX = 0;
+    let denY = 0;
+    for (let i = 0; i < n; i += 1) {
+      const dx = xs[i] - meanX;
+      const dy = ys[i] - meanY;
+      num += dx * dy;
+      denX += dx * dx;
+      denY += dy * dy;
+    }
+    if (denX === 0 || denY === 0) return null;
+    return num / Math.sqrt(denX * denY);
+  }
+
+  function formatShortUtc(isoStr) {
+    if (!isoStr) return "";
+    // '2026-12-21T21:03:03Z' -> 'Dec 21 21:03'
+    const dt = new Date(isoStr);
+    if (Number.isNaN(dt.getTime())) return isoStr.slice(5, 16).replace("T", " ");
+    return dt.toLocaleString("en-GB", {
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      timeZone: "UTC",
+    });
+  }
+
+  function populateLiveLineOptions(rows) {
+    if (!dom.liveLineFilter) return;
+    const lines = [...new Set(rows.map((r) => r.line).filter((l) => l && l !== "Other"))].sort(
+      (a, b) => a.localeCompare(b, "es", { numeric: true })
+    );
+    dom.liveLineFilter.innerHTML =
+      '<option value="all">All Asturias Lines</option>' +
+      lines.map((l) => `<option value="${escapeHtml(l)}">Line ${escapeHtml(l)}</option>`).join("");
+  }
+
+  function renderWeatherStrip(allRows) {
+    if (!dom.weatherStrip || !allRows.length) return;
+    const timestamps = [...new Set(allRows.map((r) => r.captured_at_utc))].sort();
+    const latestTs = timestamps[timestamps.length - 1];
+    const latestRows = allRows.filter((r) => r.captured_at_utc === latestTs);
+
+    const targetCities = ["Oviedo", "Gijón", "Avilés"];
+    const cityHtml = targetCities
+      .map((city) => {
+        const match =
+          latestRows.find((r) => r.weather_city === city) ||
+          [...allRows].reverse().find((r) => r.weather_city === city);
+        const precip = match ? match.precip_mm : null;
+        const temp = match ? match.temp_c : null;
+        let condLabel = "No reading";
+        let condClass = "dry";
+        if (precip !== null) {
+          if (precip === 0) {
+            condLabel = "Dry";
+            condClass = "dry";
+          } else if (precip <= 0.5) {
+            condLabel = "Light rain";
+            condClass = "light";
+          } else {
+            condLabel = "Rain";
+            condClass = "wet";
+          }
+        }
+        return `
+          <div class="weather-card">
+            <div class="weather-city-meta">
+              <span class="weather-city-name">${escapeHtml(city)}</span>
+              <span class="weather-condition-tag">
+                <span class="weather-dot ${condClass}"></span>${condLabel}
+              </span>
+            </div>
+            <div class="weather-readings tabular">
+              <span class="weather-temp">${temp !== null ? `${temp.toFixed(1)}°C` : "—"}</span>
+              <span class="weather-precip ${precip === 0 ? "dry" : ""}">
+                ${precip !== null ? `${precip.toFixed(1)} mm` : "—"}
+              </span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    dom.weatherStrip.innerHTML = cityHtml;
+  }
+
+  function renderLiveTimelineChart(validRows) {
+    if (!dom.timelineCanvas) return;
+    const weatherKey = state.liveWeatherVar;
+    const isRain = weatherKey === "precip_mm";
+    const weatherLabel = isRain ? "Precipitation (mm)" : "Temperature (°C)";
+    const weatherColor = isRain ? "rgba(56, 189, 248, 0.55)" : "rgba(245, 158, 11, 0.55)";
+    const weatherBorder = isRain ? "#0284c7" : "#d97706";
+
+    // Group by snapshot timestamp
+    const byTs = new Map();
+    validRows.forEach((r) => {
+      if (!byTs.has(r.captured_at_utc)) byTs.set(r.captured_at_utc, []);
+      byTs.get(r.captured_at_utc).push(r);
+    });
+    const sortedTs = [...byTs.keys()].sort();
+
+    let labels = [];
+    let meanDelays = [];
+    let meanWeather = [];
+    let counts = [];
+    let chartType = "bar";
+
+    if (sortedTs.length <= 1) {
+      // Single-snapshot mode: compare Oviedo, Gijón, and Avilés side by side
+      const cities = ["Avilés", "Oviedo", "Gijón"].filter((c) =>
+        validRows.some((r) => r.weather_city === c)
+      );
+      dom.timelineSubtitle.textContent = `Current snapshot by city (${formatShortUtc(sortedTs[0])} UTC) · Transitions to timeline once ≥2 snapshots accumulate`;
+      cities.forEach((city) => {
+        const subset = validRows.filter((r) => r.weather_city === city);
+        const wVals = subset.map((r) => r[weatherKey]).filter((v) => v !== null);
+        labels.push(city);
+        meanDelays.push(
+          Number((subset.reduce((a, r) => a + r.delay_min, 0) / subset.length).toFixed(2))
+        );
+        meanWeather.push(
+          wVals.length ? Number((wVals.reduce((a, v) => a + v, 0) / wVals.length).toFixed(2)) : null
+        );
+        counts.push(subset.length);
+      });
+    } else {
+      // Multi-snapshot timeline mode (cap to latest 48 snapshots for visual legibility)
+      const recentTs = sortedTs.slice(-48);
+      dom.timelineSubtitle.textContent = `Snapshot mean delay (min) vs. ${weatherLabel.toLowerCase()} across ${recentTs.length} snapshots (UTC)`;
+      recentTs.forEach((ts) => {
+        const subset = byTs.get(ts);
+        const wVals = subset.map((r) => r[weatherKey]).filter((v) => v !== null);
+        labels.push(formatShortUtc(ts));
+        meanDelays.push(
+          Number((subset.reduce((a, r) => a + r.delay_min, 0) / subset.length).toFixed(2))
+        );
+        meanWeather.push(
+          wVals.length ? Number((wVals.reduce((a, v) => a + v, 0) / wVals.length).toFixed(2)) : null
+        );
+        counts.push(subset.length);
+      });
+    }
+
+    const datasets =
+      sortedTs.length <= 1
+        ? [
+            {
+              type: "bar",
+              label: "Mean Delay (min)",
+              data: meanDelays,
+              yAxisID: "yDelay",
+              backgroundColor: "rgba(15, 23, 42, 0.84)",
+              borderColor: "#0f172a",
+              borderWidth: 1,
+              borderRadius: 5,
+              barPercentage: 0.55,
+            },
+            {
+              type: "bar",
+              label: weatherLabel,
+              data: meanWeather,
+              yAxisID: "yWeather",
+              backgroundColor: weatherColor,
+              borderColor: weatherBorder,
+              borderWidth: 1,
+              borderRadius: 5,
+              barPercentage: 0.55,
+            },
+          ]
+        : [
+            {
+              type: "bar",
+              label: weatherLabel,
+              data: meanWeather,
+              yAxisID: "yWeather",
+              backgroundColor: weatherColor,
+              borderColor: weatherBorder,
+              borderWidth: 1,
+              borderRadius: 4,
+              order: 2,
+            },
+            {
+              type: "line",
+              label: "Mean Delay (min)",
+              data: meanDelays,
+              yAxisID: "yDelay",
+              borderColor: "#0f172a",
+              backgroundColor: "#0f172a",
+              borderWidth: 2.2,
+              pointRadius: 3,
+              pointHoverRadius: 5,
+              tension: 0.25,
+              order: 1,
+            },
+          ];
+
+    if (timelineChart) timelineChart.destroy();
+    timelineChart = new Chart(dom.timelineCanvas.getContext("2d"), {
+      type: chartType,
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: {
+            position: "bottom",
+            labels: { boxWidth: 12, font: { family: "Inter, sans-serif", size: 11 } },
+          },
+          tooltip: {
+            backgroundColor: "rgba(17, 24, 39, 0.94)",
+            padding: 10,
+            cornerRadius: 6,
+            callbacks: {
+              afterTitle: (items) => `Observations: n=${counts[items[0].dataIndex]}`,
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: "#4b5563", font: { family: "Inter, sans-serif", size: 11 }, maxRotation: 35 },
+          },
+          yDelay: {
+            type: "linear",
+            position: "left",
+            beginAtZero: true,
+            grid: { color: "#f1f5f9" },
+            title: {
+              display: true,
+              text: "Mean delay (min)",
+              color: "#111827",
+              font: { family: "Inter, sans-serif", size: 11, weight: "600" },
+            },
+            ticks: { color: "#4b5563", font: { size: 11 } },
+          },
+          yWeather: {
+            type: "linear",
+            position: "right",
+            beginAtZero: isRain,
+            grid: { drawOnChartArea: false },
+            title: {
+              display: true,
+              text: weatherLabel,
+              color: weatherBorder,
+              font: { family: "Inter, sans-serif", size: 11, weight: "600" },
+            },
+            ticks: { color: weatherBorder, font: { size: 11 } },
+          },
+        },
+      },
+    });
+  }
+
+  function renderLiveCorrChart(validRows) {
+    if (!dom.corrCanvas) return;
+    const paired = validRows.filter((r) => r.precip_mm !== null && r.delay_min !== null);
+
+    if (corrChart) corrChart.destroy();
+
+    if (state.liveCorrView === "scatter") {
+      dom.corrSubtitle.textContent =
+        "Each point is one train stop observation (precipitation mm vs. observed delay min)";
+      const points = paired.map((r) => ({
+        x: r.precip_mm,
+        y: Number(r.delay_min.toFixed(2)),
+        meta: `${r.line} · ${r.weather_city} · ${formatShortUtc(r.captured_at_utc)}`,
+      }));
+
+      corrChart = new Chart(dom.corrCanvas.getContext("2d"), {
+        type: "scatter",
+        data: {
+          datasets: [
+            {
+              label: "Train observations",
+              data: points,
+              backgroundColor: "rgba(2, 132, 199, 0.58)",
+              borderColor: "#0369a1",
+              borderWidth: 1,
+              pointRadius: 4.5,
+              pointHoverRadius: 6.5,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: "rgba(17, 24, 39, 0.94)",
+              padding: 10,
+              cornerRadius: 6,
+              callbacks: {
+                label: (ctx) => {
+                  const pt = ctx.raw;
+                  return `${pt.meta}: ${pt.y} min delay at ${pt.x} mm rain`;
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              beginAtZero: true,
+              grid: { color: "#f1f5f9" },
+              title: {
+                display: true,
+                text: "Precipitation (mm)",
+                color: "#4b5563",
+                font: { family: "Inter, sans-serif", size: 11, weight: "600" },
+              },
+            },
+            y: {
+              grid: { color: "#f1f5f9" },
+              title: {
+                display: true,
+                text: "Observed delay (min)",
+                color: "#4b5563",
+                font: { family: "Inter, sans-serif", size: 11, weight: "600" },
+              },
+            },
+          },
+        },
+      });
+    } else {
+      dom.corrSubtitle.textContent =
+        "Mean observed delay (min) grouped by precipitation intensity";
+      const buckets = [
+        { label: "Dry (0 mm)", filter: (p) => p === 0, color: "#94a3b8" },
+        { label: "Light Rain (0.1–0.5 mm)", filter: (p) => p > 0 && p <= 0.5, color: "#38bdf8" },
+        { label: "Moderate / Heavy (>0.5 mm)", filter: (p) => p > 0.5, color: "#0284c7" },
+      ];
+
+      const bucketStats = buckets.map((b) => {
+        const subset = paired.filter((r) => b.filter(r.precip_mm));
+        const mean = subset.length
+          ? Number((subset.reduce((acc, r) => acc + r.delay_min, 0) / subset.length).toFixed(2))
+          : 0;
+        return { ...b, count: subset.length, mean };
+      });
+
+      corrChart = new Chart(dom.corrCanvas.getContext("2d"), {
+        type: "bar",
+        data: {
+          labels: bucketStats.map((b) => `${b.label} (n=${b.count})`),
+          datasets: [
+            {
+              label: "Mean Delay (min)",
+              data: bucketStats.map((b) => (b.count > 0 ? b.mean : null)),
+              backgroundColor: bucketStats.map((b) => b.color),
+              borderRadius: 6,
+              barPercentage: 0.58,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: "rgba(17, 24, 39, 0.94)",
+              padding: 10,
+              cornerRadius: 6,
+              callbacks: {
+                label: (ctx) => {
+                  const st = bucketStats[ctx.dataIndex];
+                  if (!st.count) return "No observations recorded in this regime yet";
+                  return ` Mean delay: ${st.mean.toFixed(1)} min (n=${st.count} observations)`;
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              grid: { display: false },
+              ticks: { color: "#4b5563", font: { family: "Inter, sans-serif", size: 11 } },
+            },
+            y: {
+              beginAtZero: true,
+              grid: { color: "#f1f5f9" },
+              title: {
+                display: true,
+                text: "Mean observed delay (min)",
+                color: "#4b5563",
+                font: { family: "Inter, sans-serif", size: 11, weight: "600" },
+              },
+            },
+          },
+        },
+      });
+    }
+  }
+
+  function renderLiveSection() {
+    if (!dom.liveSection || !state.liveRows.length) return;
+
+    const scoped =
+      state.liveLineFilter === "all"
+        ? state.liveRows
+        : state.liveRows.filter((r) => r.line === state.liveLineFilter);
+    const valid = scoped.filter((r) => r.delay_min !== null);
+
+    const uniqueSnapshots = new Set(state.liveRows.map((r) => r.captured_at_utc));
+    const latestTs = [...uniqueSnapshots].sort().pop();
+    dom.liveStatusPill.textContent = `${valid.length} delay obs · ${uniqueSnapshots.size} ${uniqueSnapshots.size === 1 ? "snapshot" : "snapshots"} · Latest ${formatShortUtc(latestTs)} UTC`;
+
+    renderWeatherStrip(state.liveRows);
+
+    if (!valid.length) {
+      dom.liveKpiMean.textContent = "—";
+      dom.liveKpiMedian.textContent = "—";
+      dom.liveKpiDelayedPct.textContent = "—";
+      dom.liveKpiCorr.textContent = "—";
+      return;
+    }
+
+    const delaysMin = valid.map((r) => r.delay_min);
+    const meanMin = delaysMin.reduce((a, b) => a + b, 0) / delaysMin.length;
+    const medianMin = calcMedian(delaysMin);
+    const delayedCount = valid.filter((r) => r.delay_sec > 180).length;
+    const delayedPct = (delayedCount / valid.length) * 100;
+
+    dom.liveKpiMean.textContent = `${meanMin.toFixed(1)} min`;
+    dom.liveKpiMeanSub.textContent = `Based on ${valid.length} train stop observations`;
+    dom.liveKpiMedian.textContent = `${medianMin.toFixed(1)} min`;
+    dom.liveKpiDelayedPct.textContent = `${delayedPct.toFixed(0)}%`;
+    dom.liveKpiDelayedSub.textContent = `${delayedCount} of ${valid.length} obs exceeded 3 min`;
+
+    const paired = valid.filter((r) => r.precip_mm !== null);
+    const rVal = calcPearsonR(
+      paired.map((r) => r.precip_mm),
+      paired.map((r) => r.delay_min)
+    );
+
+    if (rVal !== null) {
+      dom.liveKpiCorr.textContent = `${rVal >= 0 ? "+" : ""}${rVal.toFixed(2)}`;
+      dom.liveKpiCorrSub.textContent = `Pearson r (n=${paired.length} paired obs)`;
+    } else {
+      dom.liveKpiCorr.textContent = "n/a";
+      dom.liveKpiCorrSub.textContent = "Needs both dry & wet variation";
+    }
+
+    renderLiveTimelineChart(valid);
+    renderLiveCorrChart(valid);
+
+    dom.liveCorrFootnote.textContent =
+      uniqueSnapshots.size < 10
+        ? `Exploratory view based on ${uniqueSnapshots.size} snapshot${uniqueSnapshots.size === 1 ? "" : "s"} (${paired.length} paired observations). Statistical confidence improves automatically as multi-day dry and wet snapshots accumulate via GitHub Actions.`
+        : `Computed across ${uniqueSnapshots.size} snapshots (${paired.length} paired train-weather observations). Correlation reflects observational association, not causation.`;
+  }
+
+  async function loadLiveTelemetry() {
+    if (!dom.liveSection) return;
+    try {
+      const resp = await fetch("./data/delays.csv", { cache: "no-store" });
+      if (!resp.ok) return;
+      const csvText = await resp.text();
+      const rows = parseDelaysCsv(csvText);
+      if (!rows.length) return;
+
+      state.liveRows = rows;
+      populateLiveLineOptions(rows);
+      dom.liveSection.classList.remove("hidden");
+      renderLiveSection();
+    } catch (_err) {
+      // Gracefully keep live section hidden if delays.csv is absent
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -849,6 +1440,7 @@
       populateMetadata(data.metadata);
       initMap();
       updateAll();
+      loadLiveTelemetry();
     } catch (err) {
       showLoadError(err);
     }

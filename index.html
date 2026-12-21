@@ -19,7 +19,7 @@
     crossorigin=""
   />
 
-  <link rel="stylesheet" href="./styles.css?v=2" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
 </head>
 <body>
   <div class="page-shell">
@@ -224,6 +224,97 @@
         </div>
       </section>
 
+      <!-- Live Observed Delays & Weather Correlation Section -->
+      <section id="live-section" class="live-section hidden" aria-label="Observed Delays and Weather Correlation">
+        <div class="section-divider">
+          <div>
+            <span class="kicker">Empirical Telemetry &middot; Renfe GTFS-RT + Open-Meteo</span>
+            <h2 class="section-heading">Observed Delays &amp; Weather Correlation</h2>
+            <p class="section-desc">
+              Real-time delay snapshots captured every 30 minutes via GitHub Actions paired with precipitation and temperature across Oviedo, Gijón, and Avilés.
+            </p>
+          </div>
+          <div class="live-controls">
+            <label class="sr-only" for="live-line-filter">Filter live observations by line</label>
+            <select id="live-line-filter" class="compact-select" aria-label="Filter live observations by line">
+              <option value="all">All Asturias Lines</option>
+            </select>
+            <span class="meta-pill tabular" id="live-status-pill">Loading telemetry&hellip;</span>
+          </div>
+        </div>
+
+        <!-- Current / Latest Snapshot Weather Strip -->
+        <div class="weather-strip" id="weather-strip" aria-label="Latest recorded Asturias weather">
+          <!-- Populated dynamically from latest snapshot in data/delays.csv -->
+        </div>
+
+        <!-- Empirical KPI Strip -->
+        <div class="kpi-strip live-kpi-strip">
+          <article class="kpi-card">
+            <span class="kpi-label">Mean Observed Delay</span>
+            <div class="kpi-value tabular" id="live-kpi-mean">—</div>
+            <span class="kpi-sub" id="live-kpi-mean-sub">Across observations with delay data</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Median Observed Delay</span>
+            <div class="kpi-value tabular" id="live-kpi-median">—</div>
+            <span class="kpi-sub" id="live-kpi-median-sub">50th percentile across observations</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Trains Delayed (&gt;3 min)</span>
+            <div class="kpi-value tabular" id="live-kpi-delayed-pct">—</div>
+            <span class="kpi-sub" id="live-kpi-delayed-sub">Share exceeding 180 seconds</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Rain–Delay Correlation (r)</span>
+            <div class="kpi-value tabular" id="live-kpi-corr">—</div>
+            <span class="kpi-sub" id="live-kpi-corr-sub">Pearson r (precip mm vs delay min)</span>
+          </article>
+        </div>
+
+        <!-- Two Correlation Charts -->
+        <div class="live-charts-grid">
+          <!-- Dual-Axis Timeline: Delay vs Weather -->
+          <article class="panel">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">Observed Delay vs. Weather Over Time</h3>
+                <p class="panel-subtitle" id="timeline-subtitle">
+                  Snapshot mean delay (min) alongside mean precipitation (mm)
+                </p>
+              </div>
+              <div class="segmented segmented-sm" role="group" aria-label="Select weather variable">
+                <button type="button" class="seg-btn active" data-weather-var="precip_mm" aria-pressed="true">Rain (mm)</button>
+                <button type="button" class="seg-btn" data-weather-var="temp_c" aria-pressed="false">Temp (&deg;C)</button>
+              </div>
+            </div>
+            <div class="chart-wrapper live-chart-wrap">
+              <canvas id="delay-weather-timeline" aria-label="Dual-axis chart comparing mean rail delay and weather over time"></canvas>
+            </div>
+          </article>
+
+          <!-- Weather Regime Breakdown / Scatter -->
+          <article class="panel">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">Delay by Weather Condition</h3>
+                <p class="panel-subtitle" id="corr-subtitle">
+                  Mean delay grouped by precipitation intensity (mm)
+                </p>
+              </div>
+              <div class="segmented segmented-sm" role="group" aria-label="Select correlation view">
+                <button type="button" class="seg-btn active" data-corr-view="regimes" aria-pressed="true">Rain Regimes</button>
+                <button type="button" class="seg-btn" data-corr-view="scatter" aria-pressed="false">Scatter</button>
+              </div>
+            </div>
+            <div class="chart-wrapper live-chart-wrap">
+              <canvas id="delay-weather-corr" aria-label="Chart showing observed rail delay across precipitation levels"></canvas>
+            </div>
+            <p class="chart-footnote" id="live-corr-footnote"></p>
+          </article>
+        </div>
+      </section>
+
       <!-- Methodology & Caveats Box -->
       <section class="methodology-box" aria-label="Methodology and Caveats">
         <div class="methodology-header">
@@ -272,6 +363,6 @@
     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
     crossorigin=""
   ></script>
-  <script src="./app.js?v=2"></script>
+  <script src="./app.js?v=3"></script>
 </body>
 </html>
