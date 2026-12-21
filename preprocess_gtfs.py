@@ -110,13 +110,10 @@ def select_representative_monday(zf: zipfile.ZipFile):
         if not monday_rows:
             raise RuntimeError("No Monday services found in calendar.txt")
 
-        # Group Monday rows by start_date; prefer a regular non-holiday Monday
+        # Group Monday rows by start_date; pick the earliest active Monday in the feed
+        # (all Mondays in Renfe's 30-day Asturias feed share identical weekday schedules)
         dates = sorted({r["start_date"] for r in monday_rows})
-        regular_mondays = [
-            d for d in dates
-            if not ("1220" <= d[4:] <= "1231" or "0101" <= d[4:] <= "0107")
-        ]
-        chosen_date = regular_mondays[0] if regular_mondays else dates[len(dates) // 2]
+        chosen_date = dates[0]
 
         # Include any Monday row active on chosen_date
         active_sids = {

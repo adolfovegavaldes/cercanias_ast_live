@@ -55,6 +55,7 @@
     chartCanvas: document.getElementById("frequency-chart"),
     chartEmpty: document.getElementById("chart-empty"),
     mapSubtitle: document.getElementById("map-subtitle"),
+    mapLegend: document.getElementById("map-legend"),
     resetMapBtn: document.getElementById("reset-map-btn"),
     mapOverlay: document.getElementById("map-selection-card"),
     overlayBadge: document.getElementById("overlay-badge"),
@@ -233,6 +234,36 @@
     highlightLayer = L.layerGroup().addTo(map);
   }
 
+  function buildStationTooltipHtml(stop, extraLabel = "") {
+    const pills = (stop.lineEntries || [])
+      .map(
+        (le) =>
+          `<span class="tooltip-pill" style="background:${le.color};color:${contrastInk(le.color)}">${escapeHtml(le.short_name)}</span>`
+      )
+      .join("");
+    const suffix = extraLabel ? ` · ${escapeHtml(extraLabel)}` : "";
+    return `<span>${escapeHtml(stop.name)}${suffix}</span>${pills ? `<span class="tooltip-line-pills">${pills}</span>` : ""}`;
+  }
+
+  function renderMapLegend(visibleRoutes, selected) {
+    if (!dom.mapLegend) return;
+    if (!visibleRoutes.length) {
+      dom.mapLegend.classList.add("hidden");
+      return;
+    }
+    dom.mapLegend.classList.remove("hidden");
+
+    const chips = visibleRoutes
+      .map((r) => {
+        const isSel = selected && r.route_id === selected.route_id;
+        const cls = selected ? (isSel ? "legend-chip active" : "legend-chip dimmed") : "legend-chip";
+        return `<button type="button" class="${cls}" data-legend-route="${escapeHtml(r.route_id)}" style="background:${r.color};color:${contrastInk(r.color)}" title="${escapeHtml(r.long_name)}">${escapeHtml(r.short_name)}</button>`;
+      })
+      .join("");
+
+    dom.mapLegend.innerHTML = `${chips}<span class="legend-hub"><span class="legend-hub-dot"></span>Multi-line interchange</span>`;
+  }
+
   function renderMap(visibleRoutes) {
     if (!map) return;
 
@@ -245,7 +276,9 @@
       state.selectedRouteId = null;
     }
 
-    // 1. Faint background network polylines
+    renderMapLegend(visibleRoutes, selected);
+
+    // 1. Color-coded corridor polylines (dimmed softly when another line is selected)
     visibleRoutes.forEach((route) => {
       const coords =
         route.shape && route.shape.length > 1
@@ -253,50 +286,71 @@
           : route.stops.map((s) => [s.lat, s.lon]);
       if (coords.length < 2) return;
 
+      if (!selected) {
+        L.polyline(coords, {
+          color: "#ffffff",
+          weight: 4.5,
+          opacity: 0.72,
+          interactive: false,
+        }).addTo(bgLinesLayer);
+      }
+
       const line = L.polyline(coords, {
-        color: selected ? "#cbd5e1" : "#94a3b8",
-        weight: 2,
-        opacity: selected ? 0.28 : 0.42,
+        color: route.color,
+        weight: selected ? 2 : 2.8,
+        opacity: selected ? 0.18 : 0.78,
         interactive: true,
       });
       line.on("click", () => toggleRouteSelection(route.route_id));
-      line.bindTooltip(`${route.short_name} · ${route.long_name}`, {
-        sticky: true,
-        className: "station-tooltip",
-      });
+      line.bindTooltip(
+        `<span class="tooltip-pill" style="background:${route.color};color:${contrastInk(route.color)}">${escapeHtml(route.short_name)}</span> ${escapeHtml(route.long_name)}`,
+        {
+          sticky: true,
+          className: "station-tooltip",
+        }
+      );
       line.addTo(bgLinesLayer);
     });
 
-    // 2. Faint deduplicated stations across visible routes
+    // 2. Deduplicated stations color-coded by serviced line(s)
     const uniqueStops = new Map();
     visibleRoutes.forEach((route) => {
       route.stops.forEach((stop) => {
         if (!uniqueStops.has(stop.stop_id)) {
           uniqueStops.set(stop.stop_id, {
             ...stop,
-            lines: [route.short_name],
+            lineEntries: [{ route_id: route.route_id, short_name: route.short_name, color: route.color }],
           });
         } else {
           const entry = uniqueStops.get(stop.stop_id);
-          if (!entry.lines.includes(route.short_name)) {
-            entry.lines.push(route.short_name);
+          if (!entry.lineEntries.some((le) => le.short_name === route.short_name)) {
+            entry.lineEntries.push({
+              route_id: route.route_id,
+              short_name: route.short_name,
+              color: route.color,
+            });
           }
         }
       });
     });
 
     uniqueStops.forEach((stop) => {
+      const isHub = stop.lineEntries.length > 1;
+      const primaryColor = stop.lineEntries[0].color;
       const marker = L.circleMarker([stop.lat, stop.lon], {
-        radius: 3.3,
-        color: "#64748b",
-        weight: 1,
-        fillColor: "#94a3b8",
-        fillOpacity: selected ? 0.2 : 0.48,
-        opacity: selected ? 0.25 : 0.55,
+        radius: isHub ? 5.2 : 3.8,
+        color: isHub ? "#0f172a" : "#1f2937",
+        weight: isHub ? 2 : 1,
+        fillColor: isHub ? "#ffffff" : primaryColor,
+        fillOpacity: selected ? 0.22 : 0.95,
+        opacity: selected ? 0.25 : 0.9,
       });
+      if (!isHub) {
+        marker.on("click", () => toggleRouteSelection(stop.lineEntries[0].route_id));
+      }
       marker.bindTooltip(
-        `${stop.name} (${stop.lines.join(", ")})`,
-        { direction: "top", offset: [0, -4], className: "station-tooltip" }
+        buildStationTooltipHtml(stop, isHub ? "Interchange" : ""),
+        { direction: "top", offset: [0, -5], className: "station-tooltip" }
       );
       marker.addTo(bgStationsLayer);
     });
@@ -309,18 +363,17 @@
           : selected.stops.map((s) => [s.lat, s.lon]);
 
       if (coords.length >= 2) {
-        // White casing for high contrast against Positron tiles
         L.polyline(coords, {
           color: "#ffffff",
-          weight: 7,
-          opacity: 0.9,
+          weight: 7.5,
+          opacity: 0.92,
           interactive: false,
         }).addTo(highlightLayer);
 
         L.polyline(coords, {
           color: selected.color,
-          weight: 4,
-          opacity: 0.96,
+          weight: 4.2,
+          opacity: 0.98,
           interactive: false,
         }).addTo(highlightLayer);
       }
@@ -328,15 +381,20 @@
       const boundsPoints = [];
       selected.stops.forEach((stop, idx) => {
         const isTerminus = idx === 0 || idx === selected.stops.length - 1;
+        const stopMeta = uniqueStops.get(stop.stop_id) || {
+          ...stop,
+          lineEntries: [{ short_name: selected.short_name, color: selected.color }],
+        };
+        const isHub = stopMeta.lineEntries.length > 1;
         const marker = L.circleMarker([stop.lat, stop.lon], {
-          radius: isTerminus ? 6.5 : 4.8,
-          color: "#111827",
-          weight: isTerminus ? 2 : 1.3,
-          fillColor: selected.color,
+          radius: isTerminus ? 6.5 : isHub ? 5.8 : 4.8,
+          color: "#0f172a",
+          weight: isTerminus || isHub ? 2 : 1.3,
+          fillColor: isHub && !isTerminus ? "#ffffff" : selected.color,
           fillOpacity: 1,
         });
         marker.bindTooltip(
-          `${stop.name}${isTerminus ? " · Terminus" : ""}`,
+          buildStationTooltipHtml(stopMeta, isTerminus ? "Terminus" : ""),
           { direction: "top", offset: [0, -6], className: "station-tooltip" }
         );
         marker.addTo(highlightLayer);
@@ -367,7 +425,7 @@
     } else {
       dom.mapOverlay.classList.add("hidden");
       dom.mapSubtitle.textContent =
-        "All visible stations shown faintly · Select a line to inspect its route";
+        "Lines and stations color-coded by corridor · Click any line, station, or legend badge to isolate";
     }
   }
 
@@ -720,7 +778,7 @@
 
     const cal = meta.calendar || {};
     const repDate = cal.representative_date || "Weekday";
-    dom.metaDatePill.textContent = `Schedule: ${cal.weekday || "Weekday"} (${repDate})`;
+    dom.metaDatePill.textContent = `Static Timetable: ${cal.weekday || "Weekday"} (${repDate})`;
 
     dom.methodSource.innerHTML =
       `Figures come from Renfe&rsquo;s static GTFS feed (<code>${escapeHtml(meta.source_zip || "GTFS")}</code>, ` +
@@ -826,6 +884,14 @@
     dom.clearSelectionChart.addEventListener("click", resetMapView);
     dom.resetMapBtn.addEventListener("click", resetMapView);
     dom.overlayClose.addEventListener("click", resetMapView);
+
+    if (dom.mapLegend) {
+      dom.mapLegend.addEventListener("click", (e) => {
+        const chip = e.target.closest("button[data-legend-route]");
+        if (!chip) return;
+        toggleRouteSelection(chip.dataset.legendRoute);
+      });
+    }
 
     // Live telemetry controls
     if (dom.liveLineFilter) {

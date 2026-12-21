@@ -439,6 +439,92 @@ code {
   background: #f1f5f9;
 }
 
+/* Map Compact Line Legend */
+.map-legend {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 450;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  max-width: 245px;
+  box-shadow: var(--shadow-xs);
+}
+
+.legend-chip {
+  appearance: none;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease, box-shadow 0.12s ease;
+}
+
+.legend-chip:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
+}
+
+.legend-chip.dimmed {
+  opacity: 0.32;
+}
+
+.legend-chip.active {
+  outline: 2px solid #0f172a;
+  outline-offset: 1px;
+}
+
+.legend-hub {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.69rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  padding-left: 3px;
+  width: 100%;
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.legend-hub-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #0f172a;
+  display: inline-block;
+}
+
+.tooltip-line-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.tooltip-pill {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
 .map-overlay-card {
   position: absolute;
   bottom: 14px;
