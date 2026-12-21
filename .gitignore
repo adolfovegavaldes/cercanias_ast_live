@@ -1,0 +1,15 @@
+# Ignore large static GTFS archives
+*.zip
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Temporary atomic write files
+data/*.tmp
+
+# OS files
+.DS_Store
+Thumbs.db

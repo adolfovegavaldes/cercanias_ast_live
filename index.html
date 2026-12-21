@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Asturias Rail Frequency &amp; Coverage Explorer</title>
+  <meta name="description" content="Interactive analysis of scheduled weekday rail frequency, headway, and station coverage across Asturias Cercanías and Ancho Métrico (FEVE) lines from Renfe static GTFS data." />
+
+  <!-- Editorial Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet CSS (CDN) -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <!-- Editorial Masthead -->
+    <header class="masthead">
+      <div class="masthead-top">
+        <span class="kicker">Regional Transit Analytics &middot; Renfe Static GTFS</span>
+        <span class="meta-pill" id="meta-date-pill">Loading schedule&hellip;</span>
+      </div>
+      <h1>Asturias Rail Frequency &amp; Coverage Explorer</h1>
+      <p class="subtitle">
+        Scheduled weekday service intensity, headways, and geographic reach across the Principality of Asturias commuter rail network.
+      </p>
+    </header>
+
+    <!-- Local file:// or Fetch Fallback Banner -->
+    <section id="error-banner" class="alert-banner hidden" role="alert">
+      <div class="alert-icon" aria-hidden="true">!</div>
+      <div class="alert-body">
+        <h2 id="error-title">Unable to load <code>./summary.json</code></h2>
+        <p id="error-message">
+          Browsers block <code>fetch()</code> requests to local JSON files when an HTML page is opened directly via <code>file://</code>.
+        </p>
+        <div class="alert-command">
+          <span>Serve this folder locally using Python:</span>
+          <code>python -m http.server 8000</code>
+          <span>then open <a href="http://localhost:8000" target="_blank" rel="noopener">http://localhost:8000</a></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Dashboard Container -->
+    <main id="dashboard-content" class="dashboard-content">
+      <!-- Controls Bar -->
+      <section class="controls-bar" aria-label="Dashboard Filters">
+        <div class="control-group">
+          <span class="control-label">Time Window</span>
+          <div class="segmented" role="group" aria-label="Select time window">
+            <button type="button" class="seg-btn active" data-window="peak" aria-pressed="true">
+              Morning Peak <span class="seg-sub">07:00–09:00</span>
+            </button>
+            <button type="button" class="seg-btn" data-window="offpeak" aria-pressed="false">
+              Off-Peak <span class="seg-sub">10:00–15:00</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="control-group hidden" id="network-control-group">
+          <span class="control-label">Network Gauge</span>
+          <div class="segmented" id="network-toggle" role="group" aria-label="Filter by rail network">
+            <!-- Populated dynamically only when > 1 network exists -->
+          </div>
+        </div>
+
+        <div class="control-group control-search">
+          <label class="control-label" for="line-search">Filter Lines or Stations</label>
+          <div class="search-wrap">
+            <svg class="search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.6" />
+              <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+            <input
+              type="text"
+              id="line-search"
+              placeholder="Search C1, Oviedo, Cudillero…"
+              autocomplete="off"
+            />
+            <button type="button" id="clear-search" class="clear-btn hidden" aria-label="Clear search">&times;</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Top KPI Strip -->
+      <section class="kpi-strip" aria-label="Key Performance Indicators">
+        <article class="kpi-card">
+          <span class="kpi-label">Visible Lines</span>
+          <div class="kpi-value tabular" id="kpi-lines">—</div>
+          <span class="kpi-sub" id="kpi-lines-sub">Active Asturias corridors</span>
+        </article>
+
+        <article class="kpi-card">
+          <span class="kpi-label">Avg. Trips / Hour</span>
+          <div class="kpi-value tabular" id="kpi-avg-tph">—</div>
+          <span class="kpi-sub" id="kpi-avg-tph-sub">Simple mean across visible lines</span>
+        </article>
+
+        <article class="kpi-card">
+          <span class="kpi-label">Median Headway</span>
+          <div class="kpi-value tabular" id="kpi-median-headway">—</div>
+          <span class="kpi-sub" id="kpi-headway-sub">60 / tph (bidirectional interval)</span>
+        </article>
+
+        <article class="kpi-card">
+          <span class="kpi-label">Unique Stations Served</span>
+          <div class="kpi-value tabular" id="kpi-stations">—</div>
+          <span class="kpi-sub" id="kpi-stations-sub">Deduplicated across visible lines</span>
+        </article>
+      </section>
+
+      <!-- Visual Analytics Grid: Chart + Regional Map -->
+      <section class="visual-grid">
+        <!-- Interactive Bar Chart -->
+        <article class="panel chart-panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Scheduled Frequency by Line</h2>
+              <p class="panel-subtitle" id="chart-subtitle">
+                Trips per hour during Morning Peak (07:00–09:00) &middot; Click a bar to highlight on map
+              </p>
+            </div>
+            <button type="button" id="clear-selection-chart" class="ghost-btn hidden">
+              Clear selection
+            </button>
+          </div>
+          <div class="chart-wrapper">
+            <canvas id="frequency-chart" aria-label="Bar chart of visible rail lines ranked by trips per hour"></canvas>
+            <div id="chart-empty" class="empty-state hidden">
+              No rail lines match the current filter.
+            </div>
+          </div>
+        </article>
+
+        <!-- Regional Leaflet Map -->
+        <article class="panel map-panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Asturias Corridor &amp; Station Footprint</h2>
+              <p class="panel-subtitle" id="map-subtitle">
+                All visible stations shown faintly &middot; Select a line to inspect its route
+              </p>
+            </div>
+            <button type="button" id="reset-map-btn" class="ghost-btn">
+              Reset view
+            </button>
+          </div>
+          <div class="map-container-wrap">
+            <div id="asturias-map" role="region" aria-label="Interactive rail map of Asturias"></div>
+            <div id="map-selection-card" class="map-overlay-card hidden" aria-live="polite">
+              <div class="overlay-head">
+                <span id="overlay-badge" class="line-badge"></span>
+                <div class="overlay-titles">
+                  <strong id="overlay-corridor"></strong>
+                  <span id="overlay-network"></span>
+                </div>
+                <button type="button" id="overlay-close" class="icon-close" aria-label="Deselect line">&times;</button>
+              </div>
+              <div class="overlay-metrics tabular">
+                <div><span>Peak</span><strong id="overlay-peak"></strong></div>
+                <div><span>Off-Peak</span><strong id="overlay-offpeak"></strong></div>
+                <div><span>Headway</span><strong id="overlay-headway"></strong></div>
+                <div><span>Stations</span><strong id="overlay-stops"></strong></div>
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- Sortable Data Table -->
+      <section class="panel table-panel" aria-label="Line Frequency Data Table">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Line-by-Line Schedule Summary</h2>
+            <p class="panel-subtitle">Click column headers to sort &middot; Click any row to focus its stations on the map</p>
+          </div>
+          <span class="table-count tabular" id="table-row-count"></span>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table" id="routes-table">
+            <thead>
+              <tr>
+                <th scope="col" class="sortable" data-sort="short_name" aria-sort="none">
+                  Line <span class="sort-indicator"></span>
+                </th>
+                <th scope="col" class="sortable" data-sort="long_name" aria-sort="none">
+                  Corridor / Name <span class="sort-indicator"></span>
+                </th>
+                <th scope="col" class="sortable col-network" data-sort="network" aria-sort="none">
+                  Network <span class="sort-indicator"></span>
+                </th>
+                <th scope="col" class="sortable num" data-sort="stop_count" aria-sort="none">
+                  Stations <span class="sort-indicator"></span>
+                </th>
+                <th scope="col" class="sortable num" data-sort="peak_tph" aria-sort="descending">
+                  Peak <span class="th-unit">(trips/hr)</span> <span class="sort-indicator"></span>
+                </th>
+                <th scope="col" class="sortable num" data-sort="offpeak_tph" aria-sort="none">
+                  Off-Peak <span class="th-unit">(trips/hr)</span> <span class="sort-indicator"></span>
+                </th>
+                <th scope="col" class="sortable num" data-sort="headway" aria-sort="none">
+                  Headway <span class="th-unit">(min)</span> <span class="sort-indicator"></span>
+                </th>
+              </tr>
+            </thead>
+            <tbody id="routes-tbody">
+              <!-- Populated by app.js -->
+            </tbody>
+          </table>
+          <div id="table-empty" class="empty-state hidden">
+            No lines match your current filter criteria.
+          </div>
+        </div>
+      </section>
+
+      <!-- Methodology & Caveats Box -->
+      <section class="methodology-box" aria-label="Methodology and Caveats">
+        <div class="methodology-header">
+          <h2>Methodology &amp; Caveats</h2>
+          <span class="methodology-tag">Static GTFS Analysis</span>
+        </div>
+        <div class="methodology-grid">
+          <div class="method-item">
+            <h3>Data Source &amp; Theoretical Schedule</h3>
+            <p id="method-source">
+              Figures are derived from Renfe&rsquo;s national static GTFS feed and represent theoretical weekday schedules—not real-time operations, delays, or service disruptions.
+            </p>
+          </div>
+          <div class="method-item">
+            <h3>Frequency &amp; Headway Metrics</h3>
+            <p>
+              <strong>Trips/hour</strong> is defined as unique bidirectional scheduled trips serving the line (origin departures inside the window) divided by window duration: 2 hours for Morning Peak (07:00–09:00) and 5 hours for Off-Peak (10:00–15:00). <strong>Headway</strong> (<code>60 / tph</code>) reflects the combined bidirectional interval; average trips/hour in the KPI strip is a simple unweighted mean across visible lines.
+            </p>
+          </div>
+          <div class="method-item">
+            <h3>Geographic Bounding Box &amp; Cleaning</h3>
+            <p id="method-bbox">
+              Stops are filtered to Asturias using a geographic bounding box (lat 42.85 to 43.70, lon &minus;7.25 to &minus;4.50). Only lines with at least half of their served stations inside the bounding box are retained, excluding peripheral spillover from neighboring León, Cantabria, and Bilbao routes as well as late-evening rail-replacement bus runs.
+            </p>
+          </div>
+          <div class="method-item">
+            <h3>Ancho Métrico / FEVE Inclusion</h3>
+            <p id="method-feve">
+              Loading network classification details&hellip;
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <span>Asturias Rail Frequency &amp; Coverage Explorer</span>
+      <span>Built with static Renfe GTFS, Chart.js &amp; Leaflet (CartoDB Positron)</span>
+    </footer>
+  </div>
+
+  <!-- Chart.js & Leaflet via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="./app.js"></script>
+</body>
+</html>
