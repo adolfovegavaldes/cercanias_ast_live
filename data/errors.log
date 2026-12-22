@@ -1,0 +1,1 @@
+[2026-12-22T02:48:16Z] Feed parsed (2 raw rows) but 0 rows matched Asturias filter (sources=['data/ref/asturias_schedule.json', 'summary.json'], route_prefixes=('20T', '20_')). Run with --dry-run --no-filter to inspect live IDs.
