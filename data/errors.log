@@ -10,3 +10,4 @@
 [2026-12-29T23:50:34Z] Feed parsed (5 raw rows) but 0 rows matched Asturias filter (sources=['data/ref/asturias_schedule.json', 'summary.json'], route_prefixes=('20T', '20_')). Run with --dry-run --no-filter to inspect live IDs.
 [2026-12-31T01:12:34Z] GTFS-RT feed (json, timestamp=2026-12-31T01:12:26Z) contained 0 trip updates; skipping append.
 [2026-12-31T22:28:02Z] Feed parsed (26 raw rows) but 0 rows matched Asturias filter (sources=['data/ref/asturias_schedule.json', 'summary.json'], route_prefixes=('20T', '20_')). Run with --dry-run --no-filter to inspect live IDs.
+[2027-01-01T03:02:23Z] Feed parsed (6 raw rows) but 0 rows matched Asturias filter (sources=['data/ref/asturias_schedule.json', 'summary.json'], route_prefixes=('20T', '20_')). Run with --dry-run --no-filter to inspect live IDs.
